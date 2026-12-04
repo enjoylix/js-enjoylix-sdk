@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## [1.0.10]
+
+### Added
+- `SessionExpiredError` — thrown when a full account has to log in again. The message is unchanged.
+
+### Fixed
+- A rotated token pair is saved right after `/auth/refresh`. A failing `/users/me` used to lose it, and reusing the old refresh token revokes the session.
+- A dead refresh token clears the stored access token too.
+- Session restore on start shares the refresh path and the lock with `ensureValidToken()`, so two refreshes cannot run in parallel.
+- `createGameSessionTicket()`, `purchaseCreate()` and `isAgeVerificationNeeded()` renew the session and retry once on 401.
+
+---
+
 ## [1.0.6] — Session Ping & Caller Identity — 2026-08-17
 
 ### Added

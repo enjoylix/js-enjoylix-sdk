@@ -137,6 +137,12 @@ declare const NETWORK_ERROR_STATUS = 0;
  * is logged out" (contract §5.10, AC-10356).
  */
 declare function isNetworkError(e: unknown): boolean;
+/**
+ * The session is over and cannot be restored silently: the user has to log in again.
+ */
+declare class SessionExpiredError extends Error {
+    constructor();
+}
 /** Raised when the browser blocks `window.open` for a login/purchase/age popup. */
 declare class PopupBlockedError extends Error {
     readonly url: string;
@@ -148,6 +154,14 @@ declare class FlowTimeoutError extends Error {
 }
 /** Raised when the user closes the popup/iframe flow without completing it. */
 declare class UserDismissedError extends Error {
+    constructor(message?: string);
+}
+/**
+ * The player declined the confirmation dialog shown for a blocked popup, so the popup
+ * never opened. A kind of {@link UserDismissedError}: code that handles a dismissed
+ * flow handles this too.
+ */
+declare class UserCancelledError extends UserDismissedError {
     constructor();
 }
 /** Raised when a flow is canceled programmatically (e.g. a newer purchase supersedes it). */
@@ -187,7 +201,25 @@ interface MessageLike {
     origin: string;
     source: unknown;
 }
+/**
+ * Game-page hook for a blocked popup. Show a confirmation and call `proceed` synchronously
+ * from its button's click handler, or `cancel` when the player declines. May return a
+ * function that closes the dialog: the SDK calls it when the flow ends without an answer
+ * (timeout, or a newer purchase).
+ */
+type EnjoylixConfirmOpen = (request: {
+    url: string;
+    windowName: string;
+}, proceed: () => void, cancel: () => void) => void | (() => void);
+declare global {
+    interface Window {
+        /** A custom confirmation dialog; `false` turns confirmation off (only `onPopupBlocked`). */
+        EnjoylixConfirmOpen?: EnjoylixConfirmOpen | false | null;
+    }
+}
 interface BrowserEnv {
+    /** Confirmation dialog for a blocked popup; undefined means no retry. */
+    readonly confirmOpen?: EnjoylixConfirmOpen | undefined;
     /** `window.open`; returns `null` when blocked. */
     open(url: string, name: string, features?: string): PopupHandle | null;
     /** Subscribe to `message` events; returns an unsubscribe fn. */
@@ -203,6 +235,8 @@ interface BrowserEnv {
 declare class WindowBrowserEnv implements BrowserEnv {
     private readonly win;
     constructor(win?: Window);
+    /** The game's `window.EnjoylixConfirmOpen`, else the SDK's default dialog; none if set to `false`. */
+    get confirmOpen(): EnjoylixConfirmOpen | undefined;
     open(url: string, name: string, features?: string): PopupHandle | null;
     onMessage(handler: (e: MessageLike) => void): () => void;
     postToParent(message: unknown, targetOrigin: string): void;
@@ -664,8 +698,10 @@ interface PopupFlowOptions<T> {
 }
 /**
  * Opens a popup and resolves with the first matching `message` (filtered by
- * `event.source === popup` and origin). Throws {@link PopupBlockedError} if the
- * popup is blocked, {@link UserDismissedError} if closed early, {@link FlowTimeoutError}
+ * `event.source === popup` and origin). A blocked popup is retried from the player's
+ * click in a confirmation dialog: the game's `window.EnjoylixConfirmOpen` hook, or the
+ * SDK's default dialog. Throws {@link UserCancelledError} if the player declines,
+ * {@link PopupBlockedError} if opening fails, {@link UserDismissedError} if closed early, {@link FlowTimeoutError}
  * on timeout. Used by LoginOpenId, Purchase, Age — all popup (contract §2.A, §9).
  */
 declare function runPopupFlow<T>(env: BrowserEnv, opts: PopupFlowOptions<T>): Promise<T>;
@@ -818,6 +854,8 @@ declare class AuthService {
      * If the backend rejects a ticket, call this again to mint a fresh one.
      */
     createGameSessionTicket(): Promise<string | null>;
+    /** Runs an authenticated call; on 401 renews the session and repeats the call once. */
+    withAuthRetry<T>(session: AuthSession, call: (accessToken: string) => Promise<T>): Promise<T>;
     /**
      * `/me` for one access token, at most once per {@link DEFAULT_ME_CACHE_TTL_MS} window
      * and never twice in parallel (AC-9516). Linking used to spend three round-trips on the
@@ -828,6 +866,13 @@ declare class AuthService {
     private invalidateMeCache;
     private processAccessToken;
     private tryRefreshOrRelogin;
+    /**
+     * Returns `null` when there is no usable refresh token; a dead one drops the stored
+     * session. Network and server errors are thrown and leave the tokens untouched.
+     */
+    private tryRefresh;
+    /** Renews the session after the server has rejected `staleToken`. */
+    private forceRefresh;
     private reLoginByPolicy;
     private processAuthCode;
     private applySession;
@@ -933,4 +978,4 @@ declare class AgeVerificationService {
     startVerification(accessToken: string, timeoutMs?: number): Promise<boolean>;
 }
 
-export { type AgeVerificationApi, AgeVerificationApiClient, AgeVerificationService, type AgeVerificationServiceDeps, type AttributionContext, type AttributionEvent, AttributionService, type AttributionServiceDeps, type AuthApi, AuthApiClient, type AuthLoginTransport, type AuthMode, AuthService, type AuthServiceDeps, type AuthSession, type AuthStorage, BrowserAuthLoginTransport, type BrowserEnv, CALLER_IDENTITY, CALLER_IDENTITY_HEADER, CALLER_SOURCE, DEFAULT_BASE_DELAY_MS, DEFAULT_MAX_ATTEMPTS, ENVIRONMENTS, Endpoints, EnjoylixApiError, type EnjoylixConfig, EnjoylixSdk, type EnjoylixSdkDeps, FetchHttpClient, FlowCanceledError, FlowTimeoutError, type GameSessionResponse, type GuestLoginResponse, type HttpClient, type HttpMethod, type HttpRequest, type IframeLoginOptions, type KeyValueStore, LocalStorageAuthStorage, type LoginKind, MemoryKeyValueStore, type MessageLike, MessageTypes, NETWORK_ERROR_STATUS, type OpenIdUserResponse, type PaymentMessage, type PaymentResult, type PkcePair, PopupBlockedError, type PopupFlowOptions, type PopupHandle, type PurchaseApi, PurchaseApiClient, type PurchaseCreateRequest, type PurchaseCreateResponse, PurchaseService, type PurchaseServiceDeps, type PurchaseStatusResponse, type RawResponse, type ResolvedConfig, type RetryPolicy, RetryingHttpClient, SDK_VERSION, Signal, StorageKeys, type SupportedLang, type TokensPair, UNKNOWN_VERSION, UrlBuilder, UserDismissedError, type ValidationErrorDetail, type ValidationErrorResponse, WindowBrowserEnv, WindowNames, generateCodeChallenge, generateCodeVerifier, generatePkcePair, isNetworkError, normalizeLang, originOf, parseAgeResult, parseAuthResult, parseJson, parsePaymentResult, parsePortalLoginResult, resolveConfig, resolveSdkVersion, runIframeLoginFlow, runPopupFlow };
+export { type AgeVerificationApi, AgeVerificationApiClient, AgeVerificationService, type AgeVerificationServiceDeps, type AttributionContext, type AttributionEvent, AttributionService, type AttributionServiceDeps, type AuthApi, AuthApiClient, type AuthLoginTransport, type AuthMode, AuthService, type AuthServiceDeps, type AuthSession, type AuthStorage, BrowserAuthLoginTransport, type BrowserEnv, CALLER_IDENTITY, CALLER_IDENTITY_HEADER, CALLER_SOURCE, DEFAULT_BASE_DELAY_MS, DEFAULT_MAX_ATTEMPTS, ENVIRONMENTS, Endpoints, EnjoylixApiError, type EnjoylixConfig, type EnjoylixConfirmOpen, EnjoylixSdk, type EnjoylixSdkDeps, FetchHttpClient, FlowCanceledError, FlowTimeoutError, type GameSessionResponse, type GuestLoginResponse, type HttpClient, type HttpMethod, type HttpRequest, type IframeLoginOptions, type KeyValueStore, LocalStorageAuthStorage, type LoginKind, MemoryKeyValueStore, type MessageLike, MessageTypes, NETWORK_ERROR_STATUS, type OpenIdUserResponse, type PaymentMessage, type PaymentResult, type PkcePair, PopupBlockedError, type PopupFlowOptions, type PopupHandle, type PurchaseApi, PurchaseApiClient, type PurchaseCreateRequest, type PurchaseCreateResponse, PurchaseService, type PurchaseServiceDeps, type PurchaseStatusResponse, type RawResponse, type ResolvedConfig, type RetryPolicy, RetryingHttpClient, SDK_VERSION, SessionExpiredError, Signal, StorageKeys, type SupportedLang, type TokensPair, UNKNOWN_VERSION, UrlBuilder, UserCancelledError, UserDismissedError, type ValidationErrorDetail, type ValidationErrorResponse, WindowBrowserEnv, WindowNames, generateCodeChallenge, generateCodeVerifier, generatePkcePair, isNetworkError, normalizeLang, originOf, parseAgeResult, parseAuthResult, parseJson, parsePaymentResult, parsePortalLoginResult, resolveConfig, resolveSdkVersion, runIframeLoginFlow, runPopupFlow };

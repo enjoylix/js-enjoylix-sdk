@@ -81,6 +81,53 @@ sdk.trackLogin();                       // attribution (fire-and-forget)
 
 `loginOpenId`, purchases, and age verification are **always** popup-based regardless of mode.
 
+If the browser blocks the new tab, the SDK shows a confirmation dialog. Clicking
+Continue opens the tab directly from the click and resumes the same request.
+
+To show your game's own dialog, define
+`window.EnjoylixConfirmOpen({ url, windowName }, proceed, cancel)`. Call `proceed()`
+synchronously from your confirmation button and `cancel()` if the player declines.
+The hook can return a function that dismisses the dialog on timeout or cancellation.
+Set the hook to `false` to use the existing `onPopupBlocked` handling immediately.
+
+Place this example on the game page before starting a popup flow.
+
+```html
+<template id="game-popup-confirm">
+  <dialog aria-label="Open a new tab">
+    <p>Continue in a new tab?</p>
+    <button type="button" data-continue>Continue</button>
+    <button type="button" data-cancel>Cancel</button>
+  </dialog>
+</template>
+
+<script>
+  window.EnjoylixConfirmOpen = (_request, proceed, cancel) => {
+    const template = document.getElementById('game-popup-confirm');
+    const dialog = template.content.querySelector('dialog').cloneNode(true);
+    const dismiss = () => {
+      dialog.close();
+      dialog.remove();
+    };
+    const decline = () => {
+      dismiss();
+      cancel();
+    };
+
+    dialog.querySelector('[data-continue]').onclick = () => {
+      dismiss();
+      proceed(); // Open the tab while this click is still active.
+    };
+    dialog.querySelector('[data-cancel]').onclick = decline;
+    dialog.oncancel = decline; // Escape
+
+    document.body.append(dialog);
+    dialog.showModal();
+    return dismiss;
+  };
+</script>
+```
+
 ## Public API
 
 **Auth:** `initialize()`, `logout()`, `loginGuest(deviceId)`, `loginOpenId(timeoutMs?)`,
@@ -168,6 +215,21 @@ a version — reports `js-sdk/dev` instead. The Unity package sends `unity-sdk/<
 
 Being a custom header, it makes every cross-origin request preflighted, attribution events
 included (they used to go out as "simple" requests).
+
+**An expired session.** A guest is logged in again silently. A full account gets
+`SessionExpiredError` from `ensureValidToken()` and from every call that uses it — show your
+login button and call `loginOpenId()` on click:
+
+```ts
+import { SessionExpiredError } from '@enjoylix/sdk';
+
+try {
+  await sdk.ensureValidToken();
+} catch (e) {
+  if (e instanceof SessionExpiredError) showLoginScreen();
+  else throw e;
+}
+```
 
 **A lost connection is not a logout.** Requests that never reach the server — offline, DNS,
 a dropped socket — are retried up to 3 times (500ms then 1000ms) before the error reaches you,

@@ -1,6 +1,6 @@
 {
   "name": "@enjoylix/sdk",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "description": "Enjoylix SDK for web partners (non-Unity). Authentication, Purchase, Age verification, Attribution.",
   "license": "ISC",
   "author": {
